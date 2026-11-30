@@ -70,13 +70,15 @@ main_loop:
         CP      KEY_F4
         JP      Z,do_edit
         CP      KEY_ENTER
-        JR      Z,do_stub
+        JR      Z,do_run
         JR      main_loop
 
-do_stub:
-        LD      DE,msg_stub
+; run_com does not return after a successful launch
+do_run:
+        CALL    run_com
+        LD      DE,(run_msg)
         CALL    status_msg
-        JR      main_loop
+        JP      main_loop
 
 ;------------------------------------------------------------------------------
 ; do_copy / do_rename — F5 / F6. Redraw only if a directory changed.
@@ -405,7 +407,6 @@ arg_left:       DB      0
 arg_drives:     DB      0
 
 msg_bye:        DB      "MCX exit",CR,LF,"$"
-msg_stub:       DB      "Enter: not implemented yet$"
 
 active_panel:   DB      0
 
@@ -420,6 +421,7 @@ panel_right:    DS      PANEL_BYTES
         INCLUDE "keys/input.asm"
         INCLUDE "fs/dir.asm"
         INCLUDE "fs/file.asm"
+        INCLUDE "fs/run.asm"
         INCLUDE "fs/view.asm"
         INCLUDE "fs/edit.asm"
         INCLUDE "ui/panel.asm"
