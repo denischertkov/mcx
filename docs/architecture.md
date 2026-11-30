@@ -112,10 +112,13 @@ active panel's directory is reloaded.
 
 F8 deletes after confirmation. Enter on a .COM loads that program over MCX
 and runs it with an empty command tail. Before that load, if `A:$$$.SUB` is
-not already there, MCX writes one command: the drive that was current when
-MCX itself started, then `:MCX`. The program's exit warm-boots to the CCP,
-which runs that command and starts MCX again. A `$$$.SUB` that is already
-present is left alone.
+not already there, MCX writes one command: the line that started MCX, with
+the drive made explicit. `A>F:MCX` is stored as `F:MCX`; a bare `MCX` uses
+the drive that was current at startup. The program's exit warm-boots to the
+CCP, which runs that command and starts MCX again. A key still sitting in
+the console would make the CCP cancel `$$$.SUB` after printing the line, so
+MCX drains pending keys before the real warm boot. A `$$$.SUB` that is
+already present is left alone.
 
 ### Screen updates
 

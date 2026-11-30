@@ -5,10 +5,15 @@
 ; bytes that perform the load are copied just below BDOS first and use only
 ; relative jumps, so they still work after the move.
 ;
-; Before the load, if A:$$$.SUB is absent, one record is written there:
-; the drive that was logged in when MCX started, then ":MCX". A warm boot
-; reloads the CCP, and the CCP runs that command. An existing $$$.SUB is
-; left untouched, so an active SUBMIT batch is not replaced.
+; Before the load, if A:$$$.SUB is absent, one record is written there: the
+; same command that started MCX, so "A>F:MCX" comes back as F:MCX. A warm
+; boot reloads the CCP, and the CCP runs that command. An existing $$$.SUB
+; is left untouched, so an active SUBMIT batch is not replaced.
+;
+; The CCP cancels $$$.SUB when any console character is waiting. Programs
+; that exit on a keypress leave that key, so the command is printed and
+; then dropped. The warm-boot vector is pointed at a few bytes just under
+; BDOS which discard pending keys and then jump to the real warm boot.
 ;
 ; The command tail at 0080h is cleared and both default FCBs are blank.
 ;==============================================================================
@@ -54,7 +59,7 @@ run_com:
         LD      (run_size),DE
 
         LD      HL,(0006h)
-        LD      BC,run_image_end-run_image+RUN_PAD
+        LD      BC,run_image_end-run_image+RUN_PAD+(hook_end-hook_image)
         OR      A
         SBC     HL,BC
         LD      DE,TPA_START
@@ -94,6 +99,7 @@ run_com:
         CALL    run_plant
         CALL    run_blank_tail
         CALL    term_reset
+        CALL    run_hook_install
 
         LD      HL,(0006h)
         LD      BC,run_image_end-run_image
@@ -156,14 +162,214 @@ run_spaces:
         RET
 
 ;------------------------------------------------------------------------------
-; run_remember — logged-in drive at startup (0=A). Called once from start,
-; before the panels change drive. CCP has already overwritten the program
-; FCB with the command tail, so this is the drive MCX was started on.
+; run_remember — the command that started MCX. Called once from start.
+; The CCP keeps that line in its buffer. "F:MCX" supplies drive F even when
+; the logged drive is A. A bare "MCX" uses the logged drive.
 ;------------------------------------------------------------------------------
 run_remember:
         CALL    bdos_get_drv
         LD      (run_home),A
+        CALL    run_default_line
+        CALL    run_from_ccp
         RET
+
+run_default_line:
+        LD      HL,run_line
+        LD      A,(run_home)
+        ADD     A,'A'
+        LD      (HL),A
+        INC     HL
+        LD      (HL),':'
+        INC     HL
+        LD      (HL),'M'
+        INC     HL
+        LD      (HL),'C'
+        INC     HL
+        LD      (HL),'X'
+        LD      A,5
+        LD      (run_line_len),A
+        RET
+
+; Standard CCP is 800h below BDOS. SUBFCB at +07ACh starts 00,'$$$'.
+run_from_ccp:
+        LD      HL,(0006h)
+        LD      DE,0800h-07ADh
+        OR      A
+        SBC     HL,DE
+        LD      A,(HL)
+        CP      '$'
+        RET     NZ
+        INC     HL
+        LD      A,(HL)
+        CP      '$'
+        RET     NZ
+        INC     HL
+        LD      A,(HL)
+        CP      '$'
+        RET     NZ
+        LD      HL,(0006h)
+        LD      DE,0800h-7
+        OR      A
+        SBC     HL,DE
+        LD      A,(HL)
+        OR      A
+        RET     Z
+        CP      128
+        RET     NC
+        LD      B,A
+        INC     HL
+        CALL    run_skip_sp
+        RET     Z
+        CALL    run_take_drv
+        CALL    run_take_name
+        CALL    run_skip_ext
+        LD      (run_rest),HL
+        LD      A,B
+        LD      (run_rest_n),A
+        CALL    run_build_line
+        RET
+
+run_skip_sp:
+.ss:
+        LD      A,B
+        OR      A
+        RET     Z
+        LD      A,(HL)
+        CP      ' '
+        RET     NZ
+        INC     HL
+        DEC     B
+        JR      .ss
+
+run_take_drv:
+        LD      A,B
+        CP      2
+        RET     C
+        INC     HL
+        LD      A,(HL)
+        DEC     HL
+        CP      ':'
+        RET     NZ
+        LD      A,(HL)
+        CALL    run_upper
+        SUB     'A'
+        RET     C
+        CP      16
+        RET     NC
+        LD      (run_home),A
+        INC     HL
+        INC     HL
+        DEC     B
+        DEC     B
+        RET
+
+run_take_name:
+        PUSH    HL
+        PUSH    BC
+        LD      HL,run_nam
+        LD      D,H
+        LD      E,L
+        INC     DE
+        LD      BC,8
+        LD      (HL),0
+        LDIR
+        POP     BC
+        POP     HL
+        LD      DE,run_nam
+        LD      C,8
+.tn:
+        LD      A,B
+        OR      A
+        RET     Z
+        LD      A,(HL)
+        CP      ' '
+        RET     Z
+        CP      '.'
+        RET     Z
+        CP      21h
+        RET     C
+        CALL    run_upper
+        LD      (DE),A
+        INC     HL
+        INC     DE
+        DEC     B
+        DEC     C
+        JR      NZ,.tn
+        RET
+
+run_skip_ext:
+        LD      A,B
+        OR      A
+        RET     Z
+        LD      A,(HL)
+        CP      '.'
+        RET     NZ
+.se:
+        LD      A,B
+        OR      A
+        RET     Z
+        LD      A,(HL)
+        CP      ' '
+        RET     Z
+        INC     HL
+        DEC     B
+        JR      .se
+
+run_upper:
+        CP      'a'
+        RET     C
+        CP      'z'+1
+        RET     NC
+        AND     5Fh
+        RET
+
+run_build_line:
+        LD      DE,run_line
+        LD      A,(run_home)
+        ADD     A,'A'
+        LD      (DE),A
+        INC     DE
+        LD      A,':'
+        LD      (DE),A
+        INC     DE
+        LD      HL,run_nam
+        LD      A,(HL)
+        OR      A
+        JR      NZ,.bl_nam
+        LD      HL,run_mcx
+.bl_nam:
+        LD      C,2
+.bl_nc:
+        LD      A,(HL)
+        OR      A
+        JR      Z,.bl_tail
+        LD      (DE),A
+        INC     HL
+        INC     DE
+        INC     C
+        JR      .bl_nc
+.bl_tail:
+        LD      HL,(run_rest)
+        LD      A,(run_rest_n)
+        OR      A
+        JR      Z,.bl_len
+        LD      B,A
+.bl_tc:
+        LD      A,C
+        CP      126
+        JR      NC,.bl_len
+        LD      A,(HL)
+        LD      (DE),A
+        INC     HL
+        INC     DE
+        INC     C
+        DJNZ    .bl_tc
+.bl_len:
+        LD      A,C
+        LD      (run_line_len),A
+        RET
+
+run_mcx:        DB      'MCX',0
 
 ;------------------------------------------------------------------------------
 ; run_sweep — remove a used-up A:$$$.SUB (record count 0). A real batch,
@@ -276,7 +482,7 @@ run_sel_drv:
         POP     AF
         JP      bdos_set_drv
 
-; One 128-byte record: length, "X:MCX", a trailing 0. X is run_home.
+; One 128-byte record: length, the remembered command, a trailing 0.
 run_sub_build:
         LD      HL,run_sub
         LD      D,H
@@ -285,27 +491,123 @@ run_sub_build:
         LD      BC,127
         LD      (HL),0
         LDIR
-        LD      HL,run_sub+1
-        LD      A,(run_home)
-        ADD     A,'A'
-        LD      (HL),A
-        INC     HL
-        LD      (HL),':'
-        INC     HL
-        LD      DE,run_restart
-        LD      B,2
-.rsb:
-        LD      A,(DE)
+        LD      A,(run_line_len)
         OR      A
-        JR      Z,.rsb_len
-        LD      (HL),A
-        INC     HL
-        INC     DE
-        INC     B
-        JR      .rsb
-.rsb_len:
-        LD      A,B
+        RET     Z
         LD      (run_sub),A
+        LD      C,A
+        LD      B,0
+        LD      HL,run_line
+        LD      DE,run_sub+1
+        LDIR
+        RET
+
+;------------------------------------------------------------------------------
+; run_hook_install — keep a key left by the child from cancelling $$$.SUB.
+; Lowers (0006) onto a trampoline so CALL 5 still reaches BDOS and a program
+; that honours the top of memory does not overwrite the drain. No effect
+; when the BIOS warm-boot slot is not the usual JP.
+;------------------------------------------------------------------------------
+run_hook_install:
+        LD      HL,(0001h)
+        LD      A,(HL)
+        CP      0C3h
+        RET     NZ
+        LD      (run_wvec),HL
+        INC     HL
+        LD      E,(HL)
+        INC     HL
+        LD      D,(HL)
+        LD      (run_wtarget),DE
+        LD      HL,(run_wvec)
+        LD      DE,3
+        ADD     HL,DE
+        LD      A,(HL)
+        CP      0C3h
+        RET     NZ
+        LD      (run_const),HL
+        LD      DE,3
+        ADD     HL,DE
+        LD      A,(HL)
+        CP      0C3h
+        RET     NZ
+        LD      (run_conin),HL
+
+        LD      HL,(0006h)
+        LD      (run_real_bdos),HL
+        LD      BC,hook_end-hook_image
+        OR      A
+        SBC     HL,BC
+        LD      (run_hook_at),HL
+        EX      DE,HL
+        LD      HL,hook_image
+        LD      BC,hook_end-hook_image
+        LDIR
+
+        LD      HL,(run_hook_at)
+        INC     HL
+        LD      DE,(run_real_bdos)
+        CALL    run_poke
+        LD      HL,(run_hook_at)
+        LD      DE,hook_ldhl+1-hook_image
+        ADD     HL,DE
+        LD      DE,(run_hook_at)
+        LD      HL,hook_saved-hook_image
+        ADD     HL,DE
+        EX      DE,HL
+        LD      HL,(run_hook_at)
+        LD      BC,hook_ldhl+1-hook_image
+        ADD     HL,BC
+        CALL    run_poke
+        LD      HL,(run_hook_at)
+        LD      DE,hook_ldde+1-hook_image
+        ADD     HL,DE
+        LD      DE,(run_wvec)
+        CALL    run_poke
+        LD      HL,(run_hook_at)
+        LD      DE,hook_const+1-hook_image
+        ADD     HL,DE
+        LD      DE,(run_const)
+        CALL    run_poke
+        LD      HL,(run_hook_at)
+        LD      DE,hook_conin+1-hook_image
+        ADD     HL,DE
+        LD      DE,(run_conin)
+        CALL    run_poke
+        LD      HL,(run_hook_at)
+        LD      DE,hook_go+1-hook_image
+        ADD     HL,DE
+        LD      DE,(run_wtarget)
+        CALL    run_poke
+
+        LD      HL,(run_hook_at)
+        LD      DE,hook_saved-hook_image
+        ADD     HL,DE
+        EX      DE,HL
+        LD      HL,(run_wvec)
+        LD      BC,3
+        LDIR
+
+        LD      HL,(run_hook_at)
+        LD      (0006h),HL
+        LD      HL,(run_wvec)
+        LD      (HL),0C3h
+        INC     HL
+        LD      DE,(run_hook_at)
+        LD      BC,hook_drain-hook_image
+        EX      DE,HL
+        ADD     HL,BC
+        EX      DE,HL
+        LD      (HL),E
+        INC     HL
+        LD      (HL),D
+        RET
+
+; HL = word address, DE = value
+run_poke:
+        LD      (HL),E
+        INC     HL
+        LD      (HL),D
         RET
 
 ;------------------------------------------------------------------------------
@@ -415,11 +717,54 @@ run_size:       DW      0
 run_dest:       DW      0
 run_msg:        DW      0
 run_home:       DB      0
+run_nam:        DS      9
+run_rest:       DW      0
+run_rest_n:     DB      0
+run_line:       DS      126
+run_line_len:   DB      0
+run_wvec:       DW      0
+run_wtarget:    DW      0
+run_const:      DW      0
+run_conin:      DW      0
+run_real_bdos:  DW      0
+run_hook_at:    DW      0
 
 sub_name:       DB      '$$$     SUB'
-run_restart:    DB      'MCX',0
 sub_fcb:        DS      FCB_SIZE
 run_sub:        DS      128
+
+; Copied just below BDOS. First instruction is the CALL 5 trampoline.
+; Entered at hook_drain from the BIOS warm-boot slot. No CALL into this
+; image: those addresses would hit the original bytes in the TPA.
+hook_image:
+        JP      0
+hook_drain:
+        LD      SP,0080h
+hook_ldhl:
+        LD      HL,0
+hook_ldde:
+        LD      DE,0
+        LD      BC,3
+        LDIR
+        LD      B,16
+hook_loop:
+        PUSH    BC
+hook_const:
+        CALL    0
+        OR      A
+        JR      Z,hook_pop
+hook_conin:
+        CALL    0
+        POP     BC
+        DJNZ    hook_loop
+        JR      hook_go
+hook_pop:
+        POP     BC
+hook_go:
+        JP      0
+hook_saved:
+        DB      0,0,0
+hook_end:
 
 msg_notcom:     DB      "Not a COM file$"
 msg_empty:      DB      "Empty file$"
