@@ -4,12 +4,13 @@
 ; Public entry points:
 ;   dir_load      IX → panel struct; fills drive's file names, resets cursor
 ;
-; Each stored entry is NAME_LEN (11) bytes, FCB-style, attribute bit7 cleared.
+; Each stored entry is DIR_ENTRY_SIZE bytes: an 11-byte FCB name (attribute
+; bit7 cleared) and a 3-byte little-endian size at SIZE_OFF.
 ;
-; Multi-extent files (e.g. ZMC.COM with 161 records) produce several directory
-; entries. We keep the first spelling of each name and ignore duplicates, rather
-; than filtering on EX alone (EX=0 can be skipped by Search Next on some BDOS
-; builds after wildcard restore, leaving only EX≠0 which a naive filter drops).
+; Multi-extent files produce several directory entries. The name is stored
+; once. The size is the largest extent's byte length, which is the CP/M 2.2
+; virtual size: ((S2*32 + EX) * 128 + RC) * 128. RC >= 80h means 128 records.
+; That formula does not need the disk's extent mask.
 ;==============================================================================
 
         INCLUDE "include/cpm.inc"
@@ -70,10 +71,29 @@ dir_load:
         JR      Z,.dl_next
 
         INC     HL                      ; HL → 11-char name (+ attrs in bit7)
-        CALL    dir_take_name           ; copy to dir_nb, strip attrs
+        CALL    dir_take_name           ; copy to dir_nb, strip attrs; HL → EX
+        LD      A,(HL)
+        AND     1Fh
+        LD      (dir_ex),A
+        INC     HL
+        INC     HL                      ; S2
+        LD      A,(HL)
+        AND     1Fh
+        LD      (dir_s2),A
+        INC     HL                      ; RC
+        LD      A,(HL)
+        CP      80h
+        JR      C,.dl_rcok
+        LD      A,80h                   ; full logical extent
+.dl_rcok:
+        LD      (dir_rc),A
+        CALL    dir_measure
         CALL    dir_find_name           ; CY set if already listed
-        JR      C,.dl_next
-        CALL    dir_append_buf          ; append dir_nb
+        JR      NC,.dl_add
+        CALL    dir_keep_max
+        JR      .dl_next
+.dl_add:
+        CALL    dir_append_buf          ; append dir_nb + dir_sz
         JR      C,.dl_done              ; panel full
 
 .dl_next:
@@ -185,8 +205,9 @@ dir_find_name:
         INC     DE
         INC     HL
         DJNZ    .df_cmp
-        ; match
+        ; match — saved HL is the start of this panel entry
         POP     HL
+        LD      (dir_at),HL
         POP     BC
         POP     HL
         POP     DE
@@ -226,22 +247,17 @@ dir_append_buf:
 
         LD      L,(IX+P_COUNT)
         LD      H,(IX+P_COUNT+1)
-        ADD     HL,HL
-        ADD     HL,HL
-        LD      E,L
-        LD      D,H
-        ADD     HL,HL
-        ADD     HL,DE                   ; *12
-        PUSH    IX
-        POP     DE
-        ADD     HL,DE
-        LD      DE,P_NAMES
-        ADD     HL,DE
+        CALL    entry_addr
         EX      DE,HL
         LD      HL,dir_nb
         LD      BC,NAME_LEN
         LDIR
+        LD      HL,dir_sz
+        LD      BC,3
+        LDIR
         XOR     A
+        LD      (DE),A
+        INC     DE
         LD      (DE),A
 
         LD      L,(IX+P_COUNT)
@@ -263,6 +279,116 @@ dir_append_buf:
         SCF
         RET
 
+;------------------------------------------------------------------------------
+; entry_addr — IX = panel, HL = index → HL → stored name. Clobbers DE, AF.
+;------------------------------------------------------------------------------
+entry_addr:
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL                   ; * DIR_ENTRY_SIZE (16)
+        PUSH    IX
+        POP     DE
+        ADD     HL,DE
+        LD      DE,P_NAMES
+        ADD     HL,DE
+        RET
+
+;------------------------------------------------------------------------------
+; dir_measure — dir_ex/dir_s2/dir_rc → dir_sz, 24-bit byte length
+; bytes = (extent * 128 + rc) * 128, extent = S2*32 + EX
+;------------------------------------------------------------------------------
+dir_measure:
+        PUSH    BC
+        PUSH    DE
+        PUSH    HL
+        LD      A,(dir_s2)
+        LD      L,A
+        LD      H,0
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL                   ; *32
+        LD      A,(dir_ex)
+        LD      C,A
+        LD      B,0
+        ADD     HL,BC                   ; HL = extent
+        XOR     A
+        LD      B,14
+.dm_sh:
+        ADD     HL,HL
+        ADC     A,A                     ; AHL = extent * 16384
+        DJNZ    .dm_sh
+        LD      C,A
+        LD      A,(dir_rc)
+        PUSH    HL
+        LD      L,A
+        LD      H,0
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL                   ; HL = rc * 128
+        LD      E,L
+        LD      D,H
+        POP     HL
+        ADD     HL,DE
+        LD      A,C
+        ADC     A,0
+        LD      (dir_sz),HL
+        LD      (dir_sz+2),A
+        POP     HL
+        POP     DE
+        POP     BC
+        RET
+
+;------------------------------------------------------------------------------
+; dir_keep_max — if dir_sz is larger than the size at (dir_at), replace it
+;------------------------------------------------------------------------------
+dir_keep_max:
+        PUSH    BC
+        PUSH    DE
+        PUSH    HL
+        LD      HL,(dir_at)
+        LD      DE,SIZE_OFF
+        ADD     HL,DE
+        PUSH    HL
+        INC     HL
+        INC     HL                      ; stored high byte
+        LD      DE,dir_sz+2
+        LD      B,3
+.dk:
+        LD      A,(DE)
+        CP      (HL)
+        JR      C,.dk_old
+        JR      NZ,.dk_new
+        DEC     HL
+        DEC     DE
+        DJNZ    .dk
+        JR      .dk_old
+.dk_new:
+        POP     HL
+        EX      DE,HL
+        LD      HL,dir_sz
+        LD      BC,3
+        LDIR
+        JR      .dk_ret
+.dk_old:
+        POP     HL
+.dk_ret:
+        POP     HL
+        POP     DE
+        POP     BC
+        RET
+
 dir_nb:         DS      11
+dir_ex:         DB      0
+dir_s2:         DB      0
+dir_rc:         DB      0
+dir_sz:         DS      3
+dir_at:         DW      0
 dir_dma:        DS      128
 dir_fcb:        DS      FCB_SIZE

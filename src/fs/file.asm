@@ -250,18 +250,7 @@ file_take_current:
 file_cursor_name:
         LD      L,(IX+P_CURSOR)
         LD      H,(IX+P_CURSOR+1)
-        ADD     HL,HL
-        ADD     HL,HL
-        LD      E,L
-        LD      D,H
-        ADD     HL,HL
-        ADD     HL,DE
-        PUSH    IX
-        POP     DE
-        ADD     HL,DE
-        LD      DE,P_NAMES
-        ADD     HL,DE
-        RET
+        JP      entry_addr
 
 ;------------------------------------------------------------------------------
 ; file_do_copy — copy file_src_* to file_dst_*. CY on failure, (file_msg) set.

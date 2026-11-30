@@ -29,7 +29,7 @@ The central loop and the initial setup live in [`../src/mcx.asm`](../src/mcx.asm
 | `src/term/ansi.asm` | ANSI cursor positioning, screen clearing, color selection, and reverse-video helpers. |
 | `src/keys/input.asm` | Reads raw console input through BDOS and recognizes escape-sequence prefixes. |
 | `src/keys/keymap.asm` | Maps VT100/VT52 byte sequences to logical key codes. |
-| `src/fs/dir.asm` | Selects a panel's drive and loads directory entries using CP/M search calls. It strips attribute bits and avoids duplicate names from multi-extent files. |
+| `src/fs/dir.asm` | Selects a panel's drive and loads directory entries using CP/M search calls. It strips attribute bits, keeps one name per file, and stores that file's byte size from its highest extent. |
 | `src/fs/file.asm` | Shared file-selection and FCB helpers, plus copy, rename, and delete operations. |
 | `src/fs/view.asm` | Reads a selected file into available TPA memory and renders it as text. It also provides buffer and rendering helpers used by the editor. |
 | `src/fs/edit.asm` | Text editing, cursor movement, insertion/deletion, and saving the selected file. It uses the viewer's text buffer. |
@@ -62,7 +62,7 @@ The left and right panel states are stored in `panel_left` and `panel_right`
 in `src/mcx.asm`. Each panel has a drive number, entry count, cursor index,
 scroll offset, and a fixed-capacity name list. Layout constants and structure
 offsets are defined in `src/include/mcx.inc`; each filename is held in
-CP/M-style 11-byte 8.3 form. `active_panel` determines which panel receives
+CP/M-style 11-byte 8.3 form, followed by a 3-byte size in bytes. `active_panel` determines which panel receives
 navigation and file-operation commands.
 
 Directory loading is separate from presentation: `dir_load` fills a panel's
