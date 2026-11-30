@@ -40,7 +40,7 @@ color option takes effect.
 | Home / End | Select the first / last entry |
 | Tab | Switch active panel |
 | Ctrl-L / Ctrl-R | Choose a drive for the left / right panel |
-| Enter | Run selected file |
+| Enter | Run selected COM file |
 | F1 | Show keyboard help |
 | F3 | View the selected file as text |
 | F4 | Edit the selected text file |
