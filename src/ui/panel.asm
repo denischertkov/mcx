@@ -153,7 +153,11 @@ panel_paint_row:
         PUSH    AF
         PUSH    BC
         PUSH    HL
+        ; One reverse span for the whole row, so the cursor bar has no gap.
         CALL    term_rev_off
+        LD      A,(pd_hi)
+        OR      A
+        CALL    NZ,term_rev_on
         LD      A,(pd_row)
         LD      B,A
         LD      A,(pd_col)
@@ -178,16 +182,24 @@ panel_paint_row:
         LD      A,(pd_col)
         LD      C,A
         CALL    term_cup
-        LD      A,(pd_hi)
-        OR      A
-        CALL    NZ,term_rev_on
         CALL    panel_name_at_idx
         LD      DE,pd_nbuf
         CALL    panel_fmt_name
         LD      HL,pd_nbuf
         CALL    term_puts
-        CALL    term_rev_off
+
+        LD      A,(pd_col)
+        LD      C,A
+        LD      A,(pd_width)
+        SUB     SIZE_COLS
+        ADD     A,C
+        LD      C,A
+        LD      A,(pd_row)
+        LD      B,A
+        CALL    term_cup
+        CALL    panel_print_size
 .ppr_done:
+        CALL    term_rev_off
         POP     HL
         POP     BC
         POP     AF
@@ -198,19 +210,105 @@ panel_paint_row:
 ;------------------------------------------------------------------------------
 panel_name_at_idx:
         LD      HL,(pd_idx)
-        ; *12
-        ADD     HL,HL
-        ADD     HL,HL
-        LD      E,L
-        LD      D,H
-        ADD     HL,HL
+        JP      entry_addr
+
+;------------------------------------------------------------------------------
+; panel_print_size — right-aligned decimal bytes of (pd_idx), SIZE_COLS wide
+;------------------------------------------------------------------------------
+panel_print_size:
+        PUSH    BC
+        PUSH    DE
+        PUSH    HL
+        CALL    panel_name_at_idx
+        LD      DE,SIZE_OFF
         ADD     HL,DE
-        PUSH    IX
+        LD      DE,sz_work
+        LD      BC,3
+        LDIR
+        LD      HL,pow10
+        LD      DE,sz_asc
+        LD      B,SIZE_COLS
+.pps:
+        PUSH    BC
+        CALL    sz_digit
+        ADD     A,'0'
+        LD      (DE),A
+        INC     DE
+        POP     BC
+        DJNZ    .pps
+        LD      HL,sz_asc
+        LD      B,SIZE_COLS-1
+.pps_lz:
+        LD      A,(HL)
+        CP      '0'
+        JR      NZ,.pps_out
+        LD      (HL),' '
+        INC     HL
+        DJNZ    .pps_lz
+.pps_out:
+        LD      HL,sz_asc
+        CALL    term_puts
+        POP     HL
         POP     DE
-        ADD     HL,DE
-        LD      DE,P_NAMES
-        ADD     HL,DE
+        POP     BC
         RET
+
+; HL → 3-byte power. A = how many times it fits in sz_work. HL advances by 3.
+sz_digit:
+        LD      C,0
+.sd_try:
+        CALL    sz_sub
+        JR      C,.sd_done
+        INC     C
+        JR      .sd_try
+.sd_done:
+        LD      A,C
+        LD      BC,3
+        ADD     HL,BC
+        RET
+
+; Subtract the power at HL from sz_work. CY and no change if it does not fit.
+sz_sub:
+        PUSH    HL
+        PUSH    DE
+        PUSH    BC
+        LD      DE,sz_save
+        PUSH    HL
+        LD      HL,sz_work
+        LD      BC,3
+        LDIR
+        POP     HL
+        LD      DE,sz_work
+        LD      B,3
+        OR      A
+.ss:
+        LD      A,(DE)
+        SBC     A,(HL)
+        LD      (DE),A
+        INC     DE
+        INC     HL
+        DJNZ    .ss
+        JR      NC,.ss_ok
+        LD      HL,sz_save
+        LD      DE,sz_work
+        LD      BC,3
+        LDIR
+        SCF
+.ss_ok:
+        POP     BC
+        POP     DE
+        POP     HL
+        RET
+
+; 10^6 .. 10^0, little-endian
+pow10:
+        DB      40h,42h,0Fh
+        DB      0A0h,86h,01h
+        DB      10h,27h,00h
+        DB      0E8h,03h,00h
+        DB      64h,00h,00h
+        DB      0Ah,00h,00h
+        DB      01h,00h,00h
 
 ;------------------------------------------------------------------------------
 ; panel_fmt_name — HL → 11 raw FCB name, DE → dest "NAME.EXT",0
@@ -391,3 +489,7 @@ pd_row:         DB      0
 pd_hi:          DB      0
 pd_idx:         DW      0
 pd_nbuf:        DS      14
+sz_work:        DS      3
+sz_save:        DS      3
+sz_asc:         DS      SIZE_COLS
+                DB      0

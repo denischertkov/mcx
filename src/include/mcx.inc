@@ -18,7 +18,9 @@ FRAME_BOTTOM    EQU     22              ; bottom edge; status stays on 23
 
 MAX_FILES       EQU     128             ; per panel
 NAME_LEN        EQU     11              ; 8 + 3, FCB-style, no dot
-DIR_ENTRY_SIZE  EQU     12              ; NAME_LEN + 1 pad/flags
+SIZE_OFF        EQU     NAME_LEN        ; little-endian byte length, right after the name
+SIZE_COLS       EQU     7               ; right-hand size column
+DIR_ENTRY_SIZE  EQU     16              ; name + 3 size bytes + pad
 
 ; Panel struct offsets
 P_DRIVE         EQU     0               ; byte, 0=A

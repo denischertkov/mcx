@@ -40,7 +40,7 @@ help_text:
         DB      "  Ctrl-R     RIGHT panel: drive menu",CR,LF
         DB      CR,LF
         DB      "Drive menu: arrows/Enter, or letter A-P, Esc=cancel.",CR,LF
-        DB      CR,LF
-        DB      "(C) 20261030 Denis Chertkov, denis@chertkov.info",CR,LF
+        DB      "Size column: bytes, rounded up to 128.",CR,LF
+        DB      "(C) 20261130 Denis Chertkov, denis@chertkov.info",CR,LF
         DB      CR,LF
         DB      "Press any key to return...$"
