@@ -28,7 +28,7 @@ help_text:
         DB      "  Arrows     move cursor in active panel",CR,LF
         DB      "  Home/End   first / last file in the panel",CR,LF
         DB      "  Tab        switch active panel",CR,LF
-        DB      "  Enter      not implemented yet",CR,LF
+        DB      "  Enter      run .COM, return to MCX",CR,LF
         DB      "  F1         this help",CR,LF
         DB      "  F3         view text (arrows, PgUp/PgDn, Space)",CR,LF
         DB      "  F4         edit text (F2 save, Esc exit/save prompt)",CR,LF

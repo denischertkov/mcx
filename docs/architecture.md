@@ -31,6 +31,7 @@ The central loop and the initial setup live in [`../src/mcx.asm`](../src/mcx.asm
 | `src/keys/keymap.asm` | Maps VT100/VT52 byte sequences to logical key codes. |
 | `src/fs/dir.asm` | Selects a panel's drive and loads directory entries using CP/M search calls. It strips attribute bits, keeps one name per file, and stores that file's byte size from its highest extent. |
 | `src/fs/file.asm` | Shared file-selection and FCB helpers, plus copy, rename, and delete operations. |
+| `src/fs/run.asm` | Loads the selected .COM over the TPA and jumps to it. Leaves `A:$$$.SUB` so the CCP starts MCX again. |
 | `src/fs/view.asm` | Reads a selected file into available TPA memory and renders it as text. It also provides buffer and rendering helpers used by the editor. |
 | `src/fs/edit.asm` | Text editing, cursor movement, insertion/deletion, and saving the selected file. It uses the viewer's text buffer. |
 | `src/ui/panel.asm` | Draws a panel and its entries; maintains the panel cursor and scroll position; formats CP/M filenames. |
@@ -109,8 +110,15 @@ input is converted to uppercase. An unchanged name or a name already present
 on that drive is rejected. Esc or Ctrl-C cancels name entry. On success, the
 active panel's directory is reloaded.
 
-F8 deletes after confirmation. Enter-to-run is not implemented in the current
-main loop.
+F8 deletes after confirmation. Enter on a .COM loads that program over MCX
+and runs it with an empty command tail. Before that load, if `A:$$$.SUB` is
+not already there, MCX writes one command: the line that started MCX, with
+the drive made explicit. `A>F:MCX` is stored as `F:MCX`; a bare `MCX` uses
+the drive that was current at startup. The program's exit warm-boots to the
+CCP, which runs that command and starts MCX again. A key still sitting in
+the console would make the CCP cancel `$$$.SUB` after printing the line, so
+MCX drains pending keys before the real warm boot. A `$$$.SUB` that is
+already present is left alone.
 
 ### Screen updates
 

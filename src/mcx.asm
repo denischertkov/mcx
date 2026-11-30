@@ -2,7 +2,8 @@
 ; mcx.asm — MCX main entry, initialization, and interactive loop
 ;
 ; Builds MCX.COM. Dual panels, navigation, drive selection, text view/edit,
-; copy, rename, delete, help, and quit. Enter-to-run is not implemented.
+; copy, rename, delete, help, and quit. Enter runs a .COM and returns
+; through A:$$$.SUB.
 ;==============================================================================
 
         OPT     reset
@@ -20,6 +21,7 @@
 ;------------------------------------------------------------------------------
 start:
         LD      SP,stack_top
+        CALL    run_remember
 
         CALL    bdos_get_drv
         LD      (panel_left+P_DRIVE),A
@@ -28,6 +30,7 @@ start:
         LD      (active_panel),A
 
         CALL    parse_args
+        CALL    run_sweep
 
         LD      IX,panel_left
         CALL    dir_load
@@ -70,13 +73,16 @@ main_loop:
         CP      KEY_F4
         JP      Z,do_edit
         CP      KEY_ENTER
-        JR      Z,do_stub
+        JR      Z,do_run
         JR      main_loop
 
-do_stub:
-        LD      DE,msg_stub
+; run_com does not return after a successful launch; the CCP
+; restarts MCX from the command left in A:$$$.SUB
+do_run:
+        CALL    run_com
+        LD      DE,(run_msg)
         CALL    status_msg
-        JR      main_loop
+        JP      main_loop
 
 ;------------------------------------------------------------------------------
 ; do_copy / do_rename — F5 / F6. Redraw only if a directory changed.
@@ -405,7 +411,6 @@ arg_left:       DB      0
 arg_drives:     DB      0
 
 msg_bye:        DB      "MCX exit",CR,LF,"$"
-msg_stub:       DB      "Enter: not implemented yet$"
 
 active_panel:   DB      0
 
@@ -420,6 +425,7 @@ panel_right:    DS      PANEL_BYTES
         INCLUDE "keys/input.asm"
         INCLUDE "fs/dir.asm"
         INCLUDE "fs/file.asm"
+        INCLUDE "fs/run.asm"
         INCLUDE "fs/view.asm"
         INCLUDE "fs/edit.asm"
         INCLUDE "ui/panel.asm"
