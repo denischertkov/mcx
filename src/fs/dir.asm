@@ -11,6 +11,8 @@
 ; once. The size is the largest extent's byte length, which is the CP/M 2.2
 ; virtual size: ((S2*32 + EX) * 128 + RC) * 128. RC >= 80h means 128 records.
 ; That formula does not need the disk's extent mask.
+; The finished list is sorted by the 11-byte name, so the 8-character
+; name orders the rows and the extension breaks ties.
 ;==============================================================================
 
         INCLUDE "include/cpm.inc"
@@ -105,6 +107,7 @@ dir_load:
         JR      NZ,.dl_store
 
 .dl_done:
+        CALL    dir_sort
         POP     IY
         POP     HL
         POP     DE
@@ -383,6 +386,78 @@ dir_keep_max:
         POP     DE
         POP     BC
         RET
+
+;------------------------------------------------------------------------------
+; dir_sort — insertion sort of the panel by the 11-byte name. IX = panel.
+;------------------------------------------------------------------------------
+dir_sort:
+        LD      A,(IX+P_COUNT)
+        OR      (IX+P_COUNT+1)
+        RET     Z
+        LD      HL,0
+        LD      (dir_i),HL
+.ds_outer:
+        LD      HL,(dir_i)
+        INC     HL
+        LD      (dir_i),HL
+        LD      E,(IX+P_COUNT)
+        LD      D,(IX+P_COUNT+1)
+        OR      A
+        SBC     HL,DE
+        RET     NC                      ; i >= count
+        LD      HL,(dir_i)
+        CALL    entry_addr
+        LD      DE,dir_key
+        LD      BC,DIR_ENTRY_SIZE
+        LDIR
+        LD      HL,(dir_i)
+        LD      (dir_j),HL
+.ds_inner:
+        LD      HL,(dir_j)
+        LD      A,H
+        OR      L
+        JR      Z,.ds_place
+        DEC     HL
+        CALL    entry_addr
+        PUSH    HL                      ; entry j-1
+        LD      DE,dir_key
+        LD      B,NAME_LEN
+.ds_cmp:
+        LD      A,(DE)
+        CP      (HL)
+        JR      C,.ds_shift             ; key < entry, shift it right
+        JR      NZ,.ds_stop             ; key > entry, insert here
+        INC     DE
+        INC     HL
+        DJNZ    .ds_cmp
+.ds_stop:
+        POP     HL
+        JR      .ds_place
+.ds_shift:
+        POP     HL
+        LD      D,H
+        LD      E,L
+        LD      BC,DIR_ENTRY_SIZE
+        ADD     HL,BC                   ; entry j
+        EX      DE,HL                   ; HL = j-1, DE = j
+        LD      BC,DIR_ENTRY_SIZE
+        LDIR
+        LD      HL,(dir_j)
+        DEC     HL
+        LD      (dir_j),HL
+        JR      .ds_inner
+.ds_place:
+        LD      HL,(dir_j)
+        CALL    entry_addr
+        EX      DE,HL
+        LD      HL,dir_key
+        LD      BC,DIR_ENTRY_SIZE
+        LDIR
+        JR      .ds_outer
+
+dir_i:          DW      0
+dir_j:          DW      0
+dir_key:        DS      DIR_ENTRY_SIZE
 
 dir_nb:         DS      11
 dir_ex:         DB      0
