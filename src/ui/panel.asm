@@ -153,7 +153,11 @@ panel_paint_row:
         PUSH    AF
         PUSH    BC
         PUSH    HL
+        ; One reverse span for the whole row, so the cursor bar has no gap.
         CALL    term_rev_off
+        LD      A,(pd_hi)
+        OR      A
+        CALL    NZ,term_rev_on
         LD      A,(pd_row)
         LD      B,A
         LD      A,(pd_col)
@@ -178,15 +182,11 @@ panel_paint_row:
         LD      A,(pd_col)
         LD      C,A
         CALL    term_cup
-        LD      A,(pd_hi)
-        OR      A
-        CALL    NZ,term_rev_on
         CALL    panel_name_at_idx
         LD      DE,pd_nbuf
         CALL    panel_fmt_name
         LD      HL,pd_nbuf
         CALL    term_puts
-        CALL    term_rev_off
 
         LD      A,(pd_col)
         LD      C,A
@@ -197,12 +197,9 @@ panel_paint_row:
         LD      A,(pd_row)
         LD      B,A
         CALL    term_cup
-        LD      A,(pd_hi)
-        OR      A
-        CALL    NZ,term_rev_on
         CALL    panel_print_size
-        CALL    term_rev_off
 .ppr_done:
+        CALL    term_rev_off
         POP     HL
         POP     BC
         POP     AF
