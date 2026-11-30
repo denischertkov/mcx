@@ -3,8 +3,12 @@
 ;
 ; CP/M loads a program over the TPA at 0100h, so MCX is overwritten. The
 ; bytes that perform the load are copied just below BDOS first and use only
-; relative jumps, so they still work after the move. When the program exits
-; it warm-boots to the CCP; MCX does not resume.
+; relative jumps, so they still work after the move.
+;
+; Before the load, if A:$$$.SUB is absent, one record is written there:
+; the drive that was logged in when MCX started, then ":MCX". A warm boot
+; reloads the CCP, and the CCP runs that command. An existing $$$.SUB is
+; left untouched, so an active SUBMIT batch is not replaced.
 ;
 ; The command tail at 0080h is cleared and both default FCBs are blank.
 ;==============================================================================
@@ -87,6 +91,7 @@ run_com:
         DJNZ    .rsr
         LD      (run_recs),HL
 
+        CALL    run_plant
         CALL    run_blank_tail
         CALL    term_reset
 
@@ -148,6 +153,159 @@ run_spaces:
         LD      (HL),' '
         INC     HL
         DJNZ    .rs
+        RET
+
+;------------------------------------------------------------------------------
+; run_remember — logged-in drive at startup (0=A). Called once from start,
+; before the panels change drive. CCP has already overwritten the program
+; FCB with the command tail, so this is the drive MCX was started on.
+;------------------------------------------------------------------------------
+run_remember:
+        CALL    bdos_get_drv
+        LD      (run_home),A
+        RET
+
+;------------------------------------------------------------------------------
+; run_sweep — remove a used-up A:$$$.SUB (record count 0). A real batch,
+; still holding commands, is left in place. Called after the command tail
+; has been parsed: the search buffer is private.
+;------------------------------------------------------------------------------
+run_sweep:
+        XOR     A
+        CALL    run_sel_drv
+        LD      C,0
+        LD      HL,sub_name
+        LD      DE,sub_fcb
+        CALL    file_set_fcb
+        LD      DE,run_sub
+        LD      C,F_DMAOFF
+        CALL    BDOS
+        LD      DE,sub_fcb
+        LD      C,F_SFIRST
+        CALL    BDOS
+        CP      0FFh
+        RET     Z
+        AND     3
+        ADD     A,A
+        ADD     A,A
+        ADD     A,A
+        ADD     A,A
+        ADD     A,A
+        LD      E,A
+        LD      D,0
+        LD      HL,run_sub
+        ADD     HL,DE
+        LD      DE,FCB_RC
+        ADD     HL,DE
+        LD      A,(HL)
+        OR      A
+        RET     NZ
+        LD      C,0
+        LD      HL,sub_name
+        LD      DE,sub_fcb
+        CALL    file_set_fcb
+        LD      DE,sub_fcb
+        LD      C,F_DELETE
+        CALL    BDOS
+        RET
+
+;------------------------------------------------------------------------------
+; run_plant — write one $$$.SUB record so the CCP restarts MCX. IX is the
+; panel whose drive the child must see; it is restored before return.
+; A failure here still returns: the program is launched either way.
+;------------------------------------------------------------------------------
+run_plant:
+        PUSH    IX
+        XOR     A
+        CALL    run_sel_drv
+        LD      C,0
+        LD      HL,sub_name
+        CALL    file_exists
+        JR      NC,.rp_back
+        CALL    run_sub_build
+        LD      C,0
+        LD      HL,sub_name
+        LD      DE,sub_fcb
+        CALL    file_set_fcb
+        LD      DE,sub_fcb
+        LD      C,F_MAKE
+        CALL    BDOS
+        INC     A
+        JR      Z,.rp_back
+        XOR     A
+        LD      (sub_fcb+FCB_CR),A
+        LD      DE,run_sub
+        LD      C,F_DMAOFF
+        CALL    BDOS
+        LD      DE,sub_fcb
+        LD      C,F_WRITE
+        CALL    BDOS
+        OR      A
+        JR      NZ,.rp_del
+        LD      DE,sub_fcb
+        LD      C,F_CLOSE
+        CALL    BDOS
+        INC     A
+        JR      NZ,.rp_back
+.rp_del:
+        LD      C,0
+        LD      HL,sub_name
+        LD      DE,sub_fcb
+        CALL    file_set_fcb
+        LD      DE,sub_fcb
+        LD      C,F_DELETE
+        CALL    BDOS
+.rp_back:
+        POP     IX
+        CALL    dir_bios_sel
+        LD      A,(IX+P_DRIVE)
+        CALL    bdos_set_drv
+        RET
+
+; A = drive 0..15. BIOS SELDSK (E=1) and BDOS select. IX is preserved.
+run_sel_drv:
+        PUSH    AF
+        LD      HL,(0001h)
+        LD      DE,24
+        ADD     HL,DE
+        POP     AF
+        LD      C,A
+        PUSH    AF
+        LD      E,1
+        CALL    dir_jp_hl
+        POP     AF
+        JP      bdos_set_drv
+
+; One 128-byte record: length, "X:MCX", a trailing 0. X is run_home.
+run_sub_build:
+        LD      HL,run_sub
+        LD      D,H
+        LD      E,L
+        INC     DE
+        LD      BC,127
+        LD      (HL),0
+        LDIR
+        LD      HL,run_sub+1
+        LD      A,(run_home)
+        ADD     A,'A'
+        LD      (HL),A
+        INC     HL
+        LD      (HL),':'
+        INC     HL
+        LD      DE,run_restart
+        LD      B,2
+.rsb:
+        LD      A,(DE)
+        OR      A
+        JR      Z,.rsb_len
+        LD      (HL),A
+        INC     HL
+        INC     DE
+        INC     B
+        JR      .rsb
+.rsb_len:
+        LD      A,B
+        LD      (run_sub),A
         RET
 
 ;------------------------------------------------------------------------------
@@ -256,6 +414,12 @@ run_image_end:
 run_size:       DW      0
 run_dest:       DW      0
 run_msg:        DW      0
+run_home:       DB      0
+
+sub_name:       DB      '$$$     SUB'
+run_restart:    DB      'MCX',0
+sub_fcb:        DS      FCB_SIZE
+run_sub:        DS      128
 
 msg_notcom:     DB      "Not a COM file$"
 msg_empty:      DB      "Empty file$"
